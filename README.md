@@ -12,9 +12,11 @@ Speed and energy are not goals of the thesis.
 
 On 3 simulated users with 4 months of history each (validation data, not the final test):
 
-- **More correct answers:** 79.4% for trained against 69.4% for plain retrieval (+10.1 points,
-  95% interval +3.2 to +16.5).
-- **Far fewer out-of-date answers:** 4 replies gave an old value, against 21 for plain retrieval.
+- **More correct answers:** 79.4% for trained against 69.4% for plain retrieval (+10.1 points). All
+  three users gain (+14.3, +3.7, +12.0), but with only 3 users the 95% interval across users is wide:
+  −3.8 to +23.9.
+- **Far fewer out-of-date answers:** 4 replies gave an old value, against 21 for plain retrieval. On
+  questions about something that changed, trained is +20.5 points ahead (+8.2 to +32.6 across users).
 - **Under half the cloud use:** 48 of 248 questions sent to the cloud, against 87.
 - **Secrets never saved:** all one-time codes were dropped. mem0's cloud service kept about 42 of 52.
 
@@ -92,7 +94,8 @@ versions and phi often picks the old one. Trained hides the outdated version.
 | Changed detail answered correctly (72) | 44 | 45 | **60** | 14 | 41 |
 | Old value given | 18 | 23 | **1** | 15 | 14 |
 
-Trained minus plain retrieval: +7.5 points (+1.9 to +13.1). Rules and trained: runs
+Trained minus plain retrieval: +7.5 points (+4.1 to +10.8 across users; every user gains between +3.8
+and +9.8). Rules and trained: runs
 `20261111-111329` to `122157`.
 
 These favour trained: its fixes were designed by reading errors on these same users.
@@ -102,7 +105,7 @@ These favour trained: its fixes were designed by reading errors on these same us
 ![mem0 comparison](docs/figures/mem0.png)
 
 **On mem0's cloud models, mem0 works** (73.9%, close to plain retrieval's 76.9%; trained is
-+10.4 points ahead, +4.5 to +16.4). **On phi it fails** (29.9%). mem0 asks the LLM to make every memory decision, and a small model does this badly:
++10.4 points ahead, −0.1 to +21.0 across users: ahead on four users, 1.9 points behind on one). **On phi it fails** (29.9%). mem0 asks the LLM to make every memory decision, and a small model does this badly:
 
 1. **It keeps only what phi writes down.** Raw messages are discarded, so any mistake is permanent.
 2. **phi's facts lose their subject:** "Event location: Warmline Services" is saved apart from the
@@ -137,7 +140,7 @@ Three additions, in the `trained_plus` system (`--plus-options` switches each of
 | | Long users (248 questions) | Short users (268 questions) |
 |---|---|---|
 | Correct: trained → trained_plus | 79.4% → **82.7%** | 84.3% → 84.3% |
-| Difference (95% interval) | +3.2 (−0.4 to +6.9) | 0.0 (−2.6 to +2.6) |
+| Difference (95% interval across users) | +3.2 (−1.4 to +7.9) | 0.0 (−3.7 to +3.7) |
 | Stable facts correct | 86.2% → 89.7% | 90.5% → 92.1% |
 | Old value given (changed details) | 4 → 7 (of 83) | 1 → 4 (of 72) |
 | Updates sent to phi / phi said "replace" | 26 / 7 | 20 / 9 |
@@ -346,8 +349,14 @@ Use its Public API URL as `<URL>`, and phi's `tokenizer.json` from
 
 - Simulated data: 40 training, 5 validation and 10 test users; test users hold out every third
   name, item and template.
-- A reply counts as correct if it contains the answer in any format. Intervals are 95% bootstrap
-  intervals over questions.
+- A reply counts as correct if it contains the answer in any format.
+- Intervals are 95% intervals **across users** (`scripts/compare_assistant_runs.py`): a t interval on
+  each user's mean difference, since questions about the same user succeed or fail together. Until
+  2026-12-01 the intervals resampled questions as if they were independent (the script still prints
+  that one, labelled as too narrow). Across users they are wider when users disagree (3 long users:
+  +3.2 to +16.5 became −3.8 to +23.9) and narrower when every user gains about the same (5 short users:
+  +1.9 to +13.1 became +4.1 to +10.8). A by-user bootstrap is printed too, but with under about 10
+  users it has too few distinct resamples to trust.
 - `data/assistant/handwritten*.json` were written by the developer, so they are not independent.
 - Outside-written data is in `data/external/<batch>/`, each with the brief, the writer's logs and
   `writer.json`. `20261118-195649` is the held-out test.
