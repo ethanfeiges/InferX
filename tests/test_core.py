@@ -342,6 +342,8 @@ def test_assistant_scoring_accepts_formats_but_not_wrong_values():
     assert contains("$7 per month", "$7") and not contains("$17", "$7") and not contains("$7.50 today x", "$8")
     assert contains("045 57 49 51 49", "04557 495149")
     assert contains("Refund issued", "refunded") and not contains("Left at door", "delivered")
+    assert contains("Gluten-free diet", "gluten free") and contains("strictly gluten free", "gluten-free")
+    assert not contains("gluten-free bread is out", "dairy free")
     assert correct({"category": 5, "answer": "Not mentioned"}, "Not mentioned.")
     assert not correct({"category": 5, "answer": "Not mentioned"}, "3 April")
     qa = {"category": 2, "answer": "9 April 2025", "stale_answer": "3 April 2025"}

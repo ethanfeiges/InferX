@@ -32,6 +32,8 @@ def contains(reply: str, value: str) -> bool:
         return (int(date[1]), date[2][:3]) in _dates(reply)
     if DIGITS.match(value):
         return value.replace(" ", "") in re.sub(r"[\s-]", "", reply)
+    # A hyphen counts as a space, so "gluten-free" matches "gluten free".
+    reply, value = (re.sub(r"\s+", " ", re.sub(r"[-‐‑–]", " ", text)) for text in (reply, value))
     pattern = r"(?<![\w$])" + re.escape(value) + r"(?!\w)"
     if re.search(pattern, reply):
         return True

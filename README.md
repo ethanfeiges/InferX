@@ -349,7 +349,10 @@ Use its Public API URL as `<URL>`, and phi's `tokenizer.json` from
 
 - Simulated data: 40 training, 5 validation and 10 test users; test users hold out every third
   name, item and template.
-- A reply counts as correct if it contains the answer in any format.
+- A reply counts as correct if it contains the answer in any format. Since 2026-12-02 a hyphen counts as
+  a space, so "Gluten-free" matches "gluten free"; before that, such replies were marked wrong. The fix
+  changes none of the validation numbers above. On the first 5 test users it raises every system by
+  0.5–2.7 points and moves no comparison by more than 1.1 points.
 - Intervals are 95% intervals **across users** (`scripts/compare_assistant_runs.py`): a t interval on
   each user's mean difference, since questions about the same user succeed or fail together. Until
   2026-12-01 the intervals resampled questions as if they were independent (the script still prints
