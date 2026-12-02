@@ -346,6 +346,10 @@ def test_assistant_scoring_accepts_formats_but_not_wrong_values():
     assert not contains("gluten-free bread is out", "dairy free")
     assert correct({"category": 5, "answer": "Not mentioned"}, "Not mentioned.")
     assert not correct({"category": 5, "answer": "Not mentioned"}, "3 April")
+    for refusal in ["The memories don't mention a blood test for Hana.", "There is no record of a monitor stand purchase.",
+                    "Hana's home address isn't in the memories.", "No information about a car service appears."]:
+        assert correct({"category": 5, "answer": "Not mentioned"}, refusal)
+    assert not correct({"category": 5, "answer": "Not mentioned"}, "47 Hill Street, as mentioned in the memories")
     qa = {"category": 2, "answer": "9 April 2025", "stale_answer": "3 April 2025"}
     assert out_of_date(qa, "Thursday 3 April") and not out_of_date(qa, "3 April, moved to 9 April")
 
@@ -428,6 +432,24 @@ def test_memory_work_never_calls_the_cloud():
     system.ingest(msg(1, "I went to the support group yesterday."))
     system.on_idle()
     assert client.questions == []
+
+
+def test_cloud_sees_raw_messages_the_controller_retired():
+    client = FakeCloudClient()
+    llm = FakeLLM({"Do the memories answer it?": "NO", "Earlier:": "Ana has a dentist visit on Friday."})
+    system = trained(llm, {"dentist Monday": KEEP, "dentist Friday": MemoryDecision(True, "state", False, "D1:1"),
+                           "code 123456": MemoryDecision(False, None, True, None)})
+    for number, text in enumerate(["dentist Monday", "dentist Friday", "code 123456"], 1):
+        system.ingest(msg(number, text))
+    system.on_idle()
+    system.cloud = CloudPolicy(client, "gate")
+    system.answer("when is the dentist")
+    sent = "\n".join(client.questions[0][1])
+    assert "Ana: dentist Monday" in sent and "Ana: dentist Friday" in sent  # raw, retired one included
+    assert "123456" not in sent  # a dropped secret never reaches the cloud
+    llm.replies["Do the memories answer it?"] = "YES"
+    system.answer("when is the dentist")
+    assert len(client.questions) == 1  # no cloud call, so no raw search either
 
 
 def test_full_context_keeps_the_most_recent_messages_that_fit():

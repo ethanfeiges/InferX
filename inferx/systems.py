@@ -89,7 +89,10 @@ def entities(texts: list[str], limit: int = 12) -> list[str]:
 
 
 def _answer_with(llm: LocalLLM, question: str, core: list[str], hits: list[Hit], recent: list[str],
-                 budget: Budget, retrieval_s: float, cloud=None) -> Answer:
+                 budget: Budget, retrieval_s: float, cloud=None,
+                 cloud_memories: Callable[[], list[str]] | None = None) -> Answer:
+    """cloud_memories, if given, picks what the cloud sees instead of phi's memories. It is only
+    called when a question actually goes to the cloud."""
     retrieved = fit([hit.text for hit in hits], budget.retrieved, llm.count_tokens)
     used = hits[: len(retrieved)]
     prompt = build_prompt(question, core, retrieved, recent)
@@ -110,19 +113,21 @@ def _answer_with(llm: LocalLLM, question: str, core: list[str], hits: list[Hit],
     answer.prompt_tokens = reply.prompt_tokens
     answer.output_chunks = reply.chunks
     if cloud is not None:
-        _maybe_cloud(llm, cloud, question, core + retrieved, prompt, answer)
+        memories = cloud_memories if cloud_memories is not None else (lambda: core + retrieved)
+        _maybe_cloud(llm, cloud, question, memories, prompt, answer)
     return answer
 
 
-def _maybe_cloud(llm: LocalLLM, cloud, question: str, memories: list[str], prompt: str, answer: Answer) -> None:
-    """Apply the cloud rule. The local reply is kept as the scored answer, and the cloud reply is recorded
-    beside it, so local accuracy and cloud use can be measured separately."""
+def _maybe_cloud(llm: LocalLLM, cloud, question: str, memories: Callable[[], list[str]], prompt: str,
+                 answer: Answer) -> None:
+    """Apply the cloud rule. phi's reply stays in answer.text and the cloud reply is recorded beside it,
+    so the on-device answer and the final answer can both be scored."""
     if cloud.mode == "gate":
         answer.sufficient = cloud.sufficient(llm, prompt)
         if answer.sufficient:
             return
     try:
-        reply = cloud.client.ask(question, memories)
+        reply = cloud.client.ask(question, memories())
     except LLMError as error:
         answer.cloud_reply = f"error: {error}"
         answer.cloud_calls = 1
@@ -138,8 +143,9 @@ class PlainRetrieval(MemorySystem):
     """Baseline: stores every message and does no memory management."""
 
     name = "plain_retrieval"
+    K = 30
 
-    def __init__(self, llm: LocalLLM, embed: Callable[[str], np.ndarray], budget: Budget = Budget(), k: int = 30):
+    def __init__(self, llm: LocalLLM, embed: Callable[[str], np.ndarray], budget: Budget = Budget(), k: int = K):
         self.llm, self.embed, self.budget, self.k = llm, embed, budget, k
         self.store = MemoryStore()
 
@@ -300,7 +306,15 @@ class DecoupledMemory(MemorySystem):
         start = time.perf_counter()
         hits = self.retrieve(question)
         core = fit(self.store.core(), self.budget.core, self.llm.count_tokens)
-        return _answer_with(self.llm, question, core, hits, [], self.budget, time.perf_counter() - start, self.cloud)
+        return _answer_with(self.llm, question, core, hits, [], self.budget, time.perf_counter() - start, self.cloud,
+                            cloud_memories=lambda: self.raw_history(question))
+
+    def raw_history(self, question: str) -> list[str]:
+        """What the cloud sees when phi can't answer: the same raw-message search as plain retrieval,
+        replaced messages included. phi may have failed because a fact was retired or never written,
+        and the raw messages still hold it. Secrets the controller dropped were never stored."""
+        hits = self.store.search_recall(self.embed(question), PlainRetrieval.K)
+        return fit([hit.text for hit in hits], self.budget.retrieved, self.llm.count_tokens)
 
 
 class TrainedMemory(DecoupledMemory):

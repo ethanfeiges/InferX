@@ -31,7 +31,6 @@ retry() {  # one retry, for a dropped USB link or a run folder name taken by the
 for user in $(seq 0 9); do
   retry data/assistant/test.json "$user"
 done
-for conversation in $(seq 2 9); do
-  retry data/locomo/locomo10.json "$conversation"
-done
+# LoCoMo was dropped on 2026-12-02, after conversations 2 and 3: its facts rarely change, so it can't
+# test the controller's main claim. See the README.
 echo FINAL_GALAXY_DONE

@@ -74,6 +74,7 @@ class PhoneNet:
 
 BUNDLE = f"{PHONE}/genie_bundle"
 LOCAL_BUNDLE = Path(__file__).resolve().parent.parent / "models/galaxy/phi35_8elite"
+HTP_COOL = "htp_balanced.json"
 
 
 def phi_prompt(system: str, user: str) -> str:
@@ -100,16 +101,28 @@ class PhoneLLM:
         self.configs: set[int] = set()
 
     def config(self, limit: int) -> str:
-        """The name of a greedy Genie config that stops after `limit` new tokens, pushed on first use."""
+        """The name of a greedy Genie config that stops after `limit` new tokens, pushed on first use.
+
+        Qualcomm's sample config runs the NPU at burst clocks and has 3 CPU cores spin while they wait
+        for it, which kept the phone at its critical skin temperature over long runs. Here the NPU runs
+        balanced and the CPU sleeps instead. Replies are the same; calls take about 30-45% longer."""
         import json
         name = f"genie_greedy_{limit}.json"
         if limit not in self.configs:
             config = json.loads((LOCAL_BUNDLE / "genie_config.json").read_text())
             config["dialog"]["sampler"].update({"temp": 1.0, "top-k": 1, "top-p": 1.0})
             config["dialog"]["max-num-tokens"] = limit
+            backend = config["dialog"]["engine"]["backend"]
+            backend["QnnHtp"]["poll"] = False
+            backend["extensions"] = HTP_COOL
+            extension = json.loads((LOCAL_BUNDLE / "htp_backend_ext_config.json").read_text())
+            for core in extension["devices"][0]["cores"]:
+                core["perf_profile"] = "balanced"
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / name
                 path.write_text(json.dumps(config, indent=2))
+                (Path(tmp) / HTP_COOL).write_text(json.dumps(extension, indent=2))
+                adb("push", str(Path(tmp) / HTP_COOL), f"{BUNDLE}/{HTP_COOL}")
                 adb("push", str(path), f"{BUNDLE}/{name}")
             self.configs.add(limit)
         return name

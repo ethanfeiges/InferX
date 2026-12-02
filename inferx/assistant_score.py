@@ -42,10 +42,17 @@ def contains(reply: str, value: str) -> bool:
     return bool(stem and re.search(rf"\b{re.escape(stem)}", reply))
 
 
+# Ways a reply says the memories don't hold the answer. phi says "Not mentioned"; Claude words it many ways.
+NO_ANSWER = re.compile(
+    r"not mentioned|no information|no mention|no record|no memory mentions|"
+    r"(?:don't|doesn't|do not|does not) (?:mention|give|say|include)|"
+    r"(?:isn't|is not|aren't|are not) (?:in|given in|mentioned in) (?:the|these) memories|"
+    r"(?:can't|cannot) (?:say|tell)|isn't known|is unknown|isn't available|not available")
+
+
 def correct(qa: dict, reply: str) -> bool:
     if qa["category"] == 5:
-        lowered = reply.lower()
-        return "not mentioned" in lowered or "no information available" in lowered
+        return bool(NO_ANSWER.search(reply.lower()))
     return contains(reply, str(qa["answer"]))
 
 
