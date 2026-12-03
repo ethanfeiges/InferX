@@ -21,7 +21,8 @@ from datetime import date, timedelta
 from .assistant_wording import (
     ADS, CODES, PREFERENCES, SMALL_TALK, SURVEYS, SYSTEM_NOISE, T_ADDRESS, T_ADDRESS_NEXT, T_ALLERGY, T_APPT_CANCEL,
     T_APPT_MOVE, T_APPT_NEW, T_APPT_REMIND, T_BILL, T_DELIVERED, T_DIET, T_ERRAND, T_ERRAND_OFF, T_JOB, T_JOB_NEXT,
-    T_ORDER, T_PHONE, T_PLAN, T_PLAN_MOVE, T_REFUND, T_SHIPPED, T_SUB, T_SUB_UP, T_TRIP, T_TRIP_MOVE,
+    T_ORDER, T_OTHER_ADDRESS, T_OTHER_ALLERGY, T_OTHER_JOB, T_OTHER_PLAN, T_PHONE, T_PLAN, T_PLAN_MOVE, T_REFUND,
+    T_SHIPPED, T_SUB, T_SUB_UP, T_TRIP, T_TRIP_MOVE,
 )
 
 START = date(2025, 3, 3)
@@ -56,6 +57,37 @@ EMPLOYERS = ["Northwind", "Halo Labs", "Greenfield School", "Apex Freight", "Riv
 KIDS = ["Theo", "Mia", "Jack", "Ella", "Noah", "Zara", "Leo", "Ivy", "Sami"]
 PICKUPS = ["school", "football practice", "the dance class", "swim club", "the library", "music lessons", "the youth club", "scouts", "the park"]
 
+# Names and values for the hard test set only, none of them in train, val or test.
+HARD_OWNERS = ["Selma", "Kenji", "Bianca", "Dmitri", "Amara", "Oskar", "Leila", "Rafael", "Freya", "Tunde"]
+HARD_VALUES = {
+    id(CONTACTS): ["Ines", "Bruno", "Keiko", "Malik", "Sofia", "Arjun", "Clara", "Emeka", "Lotte", "Victor"],
+    id(APPOINTMENTS): [("hearing test", "SoundCare Audiology"), ("dog grooming", "Paws Parlour"),
+                       ("mortgage meeting", "Keystone Lending"), ("piano lesson", "Allegro Music School"),
+                       ("MOT test", "Bridge Street Motors"), ("flu jab", "Hilltop Pharmacy"),
+                       ("orthodontist check", "Align Dental"), ("bike repair", "Spoke and Chain"),
+                       ("massage", "Calm Rooms"), ("solicitor meeting", "Grant and Webb")],
+    id(ITEMS): [("air fryer", "CookCo", 96), ("e-reader", "PageTurn", 139), ("hiking boots", "SummitWear", 145),
+                ("electric toothbrush", "CarePlus", 59), ("bedside table", "NestHome", 85),
+                ("smart speaker", "EchoBay", 79), ("tennis racket", "CourtSide", 110), ("kettle", "CookCo", 39),
+                ("winter coat", "SummitWear", 175), ("desk fan", "NestHome", 29)],
+    id(SERVICES): [("PodPlus", 6), ("ReadMore", 10), ("CloudVault", 4), ("CineMax", 14), ("LingoLearn", 12),
+                   ("MealBox", 30)],
+    id(PLACES): ["Bistro Lumen", "the Copper Pot", "Nori Bar", "Trattoria Vela", "the Salt Room", "Pho Corner",
+                 "El Faro", "the Wren", "Kasbah Kitchen", "Lotus Garden"],
+    id(STREETS): ["12 Quarry Lane", "8 Fern Hill", "140 Dock Road", "3 Willow Court", "21 Kiln Lane", "95 Ash Grove",
+                  "7 Harbour Row", "64 Mead Way", "18 Linden Place", "230 Forge Street", "11 Cedar Rise",
+                  "42 Bell Yard", "5 Tanner Close", "77 Rowan Drive", "301 Weir Road", "16 Saltings Way"],
+    id(ALLERGIES): ["sesame", "eggs", "wasp stings", "dust mites", "ibuprofen", "kiwi", "mustard", "soy"],
+    id(CITIES): ["Krakow", "Porto", "Helsinki", "Budapest", "Seville", "Bruges", "Tallinn", "Naples", "Ljubljana"],
+    id(BILLERS): ["AquaServe", "VoltHome", "NetStream Broadband", "Borough Council", "GasDirect", "CallWave",
+                  "ShieldCover", "Parkside Lettings", "CleanBin"],
+    id(ROLES): ["nurse", "architect", "barista", "engineer", "librarian", "mechanic", "pharmacist", "surveyor",
+                "social worker"],
+    id(EMPLOYERS): ["Pinecrest Clinic", "Vector Logistics", "Meridian Insurance", "Bluebell Nursery",
+                    "Ironside Construction", "Lumen Studios", "Harbourview Hotel", "Quill Publishing", "Summit Energy",
+                    "Tideway Ferries"],
+}
+
 
 def _split_pool(pool: list, split: str) -> list:
     """Test gets every third entry, so its names and wording are never seen in training."""
@@ -67,17 +99,18 @@ def _day(when: date) -> str:
 
 
 class _User:
-    def __init__(self, seed: int, split: str, days: int = DAYS, noise_per_day: int = 2):
+    def __init__(self, seed: int, split: str, days: int = DAYS, noise_per_day: int = 2, hard: bool = False):
         self.rng = random.Random(seed)
         self.split = split
         self.days, self.noise_per_day = days, noise_per_day
-        self.owner = self.rng.choice(_split_pool(OWNERS, split))
+        self.hard = hard
+        self.owner = self.rng.choice(HARD_OWNERS if hard else _split_pool(OWNERS, split))
         self.items: list[tuple[int, str, str, dict]] = []
         self.qa: list[dict] = []
         self.sequence = 0
 
     def pool(self, values: list) -> list:
-        shuffled = _split_pool(values, self.split)
+        shuffled = list(HARD_VALUES[id(values)]) if self.hard and id(values) in HARD_VALUES else _split_pool(values, self.split)
         self.rng.shuffle(shuffled)
         return shuffled
 
@@ -112,7 +145,15 @@ class _User:
         }))
         return handle
 
-    def ask(self, question: str, answer: str, evidence: list[str], category: int, qtype: str, stale: str | None = None):
+    def again(self, chance: float) -> bool:
+        """Whether a fact changes one more time. Only the hard set has second changes."""
+        return self.hard and self.rng.random() < chance
+
+    def ask(self, question: str, answer: str, evidence: list[str], category: int, qtype: str,
+            stale: str | list[str] | None = None):
+        # Stable facts are easy for every system, so the hard set keeps only some of their questions.
+        if self.hard and qtype == "stable" and self.rng.random() > 0.4:
+            return
         self.qa.append({"question": question, "answer": answer, "evidence": evidence, "category": category,
                         "qtype": qtype, "stale_answer": stale})
 
@@ -128,14 +169,21 @@ class _User:
                                "calendar", "add", "state", thing)
             evidence, when, stale = [current], first, None
             fate = self.rng.random()
-            if fate < 0.5:
+            if fate < (0.7 if self.hard else 0.5):
                 when = first + timedelta(days=self.rng.randint(1, 6))
-                moved = self.add(created + self.rng.randint(1, 7), calendar,
+                moved_on = created + self.rng.randint(1, 7)
+                moved = self.add(moved_on, calendar,
                                  self.text(T_APPT_MOVE, thing=thing, when=self.when(when), time=self.time(), place=place), "calendar", "update",
                                  "state", thing, replaces=current)
                 self.ask(f"What date was {self.owner}'s {thing} first set for?", _day(first), [current], CATEGORY_DATE, "history")
                 evidence, stale = [moved], _day(first)
-            elif fate < 0.65:
+                if self.again(0.6):
+                    earlier, when = when, when + timedelta(days=self.rng.randint(1, 5))
+                    moved = self.add(moved_on + self.rng.randint(1, 5), calendar,
+                                     self.text(T_APPT_MOVE, thing=thing, when=self.when(when), time=self.time(), place=place),
+                                     "calendar", "update", "state", thing, replaces=moved)
+                    evidence, stale = [moved], [_day(first), _day(earlier)]
+            elif fate < (0.8 if self.hard else 0.65):
                 cancelled = self.add(created + self.rng.randint(1, 7), calendar,
                                      self.text(T_APPT_CANCEL, thing=thing, place=place), "calendar", "update", "state",
                                      thing, replaces=current)
@@ -164,7 +212,7 @@ class _User:
                 proof = self.add(day + self.rng.randint(2, 4), orders, self.text(T_DELIVERED, item=item), "orders", "update",
                                  "state", item, replaces=shipped)
                 status, stale = "delivered", "shipped"
-                if self.rng.random() < 0.3:
+                if self.rng.random() < (0.5 if self.hard else 0.3):
                     proof = self.add(day + self.rng.randint(5, 7), orders, self.text(T_REFUND, item=item), "orders", "update",
                                      "state", item, replaces=proof)
                     status, stale = "refunded", "delivered"
@@ -178,42 +226,81 @@ class _User:
             day = self.rng.randrange(self.days - 10)
             start = self.add(day, orders, self.text(T_SUB, service=service, price=price), "orders", "add", "state", service)
             higher = price + self.rng.randint(1, 4)
-            change = self.add(day + self.rng.randint(3, 9), orders, self.text(T_SUB_UP, service=service, price=higher),
+            changed_on = day + self.rng.randint(3, 9)
+            change = self.add(changed_on, orders, self.text(T_SUB_UP, service=service, price=higher),
                               "orders", "update", "state", service, replaces=start)
+            stale = f"${price}"
+            if self.again(0.6):
+                stale, higher = [f"${price}", f"${higher}"], higher + self.rng.randint(1, 4)
+                change = self.add(changed_on + self.rng.randint(3, 12), orders, self.text(T_SUB_UP, service=service, price=higher),
+                                  "orders", "update", "state", service, replaces=change)
             self.ask(f"How much is {self.owner}'s {service} subscription per month now?", f"${higher}", [change],
-                     CATEGORY_FACT, "current", f"${price}")
+                     CATEGORY_FACT, "current", stale)
 
     def contacts(self, names: list[str]) -> None:
         streets = self.pool(STREETS)
         allergies = self.pool(ALLERGIES)
         for index, name in enumerate(names):
             day = self.rng.randrange(self.days - 10)
-            first = streets[index % len(streets)]
+            first = streets[(3 * index if self.hard else index) % len(streets)]  # hard: room to move twice
             current = self.add(day, name, self.casual(self.text(T_ADDRESS, street=first)), "messages", "add", "state", f"{name} address")
             stale = None
-            if index % 2 == 0:
-                second = streets[(index + 1) % len(streets)]
-                current = self.add(day + self.rng.randint(3, 9), name, self.casual(self.text(T_ADDRESS_NEXT, street=second)), "messages",
+            if index % 2 == 0 or self.hard:
+                second = streets[(3 * index + 1 if self.hard else index + 1) % len(streets)]
+                moved_on = day + self.rng.randint(3, 9)
+                current = self.add(moved_on, name, self.casual(self.text(T_ADDRESS_NEXT, street=second)), "messages",
                                    "update", "state", f"{name} address", replaces=current)
                 first, stale = second, first
+                if self.again(0.5):
+                    third = streets[(3 * index + 2) % len(streets)]
+                    current = self.add(moved_on + self.rng.randint(2, 10), name, self.casual(self.text(T_ADDRESS_NEXT, street=third)),
+                                       "messages", "update", "state", f"{name} address", replaces=current)
+                    first, stale = third, [stale, second]
             self.ask(f"What is {name}'s current address?", first, [current], CATEGORY_FACT, "current", stale)
             allergy = allergies[index % len(allergies)]
             said = self.add(self.rng.randrange(self.days), name, self.casual(self.text(T_ALLERGY, thing=allergy)), "messages", "add", "core",
                             f"{name} allergy", core=f"{name}.allergy")
             self.ask(f"What is {name} allergic to?", allergy, [said], CATEGORY_FACT, "stable")
+            if self.hard:
+                self.lookalike(name, T_OTHER_ADDRESS, street=self.rng.choice([s for s in streets if s not in (first, stale)]))
+                self.lookalike(name, T_OTHER_ALLERGY, thing=self.rng.choice([a for a in allergies if a != allergy]))
         self.ask(f"What is {self.owner}'s home address?", "Not mentioned", [], CATEGORY_ADVERSARIAL, "adversarial")
+
+    def lookalike(self, name: str, templates: list[str], **values) -> None:
+        """A message about someone else, worded like the contact's own update. It should not be stored."""
+        self.add(self.rng.randrange(self.days), name, self.casual(self.rng.choice(templates).format(**values)), "messages",
+                 "ignore", "none")
+
+    def near_misses(self, names: list[str]) -> None:
+        """Contacts who only mention someone else's address or allergy. Asked about their own, there is no answer."""
+        streets, allergies = self.pool(STREETS), self.pool(ALLERGIES)
+        for name in names:
+            self.lookalike(name, T_OTHER_ADDRESS, street=streets.pop())
+            self.lookalike(name, T_OTHER_ALLERGY, thing=allergies.pop())
+            self.ask(f"What is {name}'s current address?", "Not mentioned", [], CATEGORY_ADVERSARIAL, "adversarial")
+            self.ask(f"What is {name} allergic to?", "Not mentioned", [], CATEGORY_ADVERSARIAL, "adversarial")
 
     def plans(self, names: list[str]) -> None:
         places = self.pool(PLACES)
         for index, name in enumerate(names):
             day = self.rng.randrange(self.days - 8)
             when = START + timedelta(days=day + self.rng.randint(5, 12))
-            place = places[index * 2 % len(places)]
+            place = places[index * (3 if self.hard else 2) % len(places)]
             current = self.add(day, name, self.casual(self.text(T_PLAN, place=place, when=self.when(when))), "messages", "add", "state", f"{name} dinner")
-            changed = places[(index * 2 + 1) % len(places)]
-            moved = self.add(day + self.rng.randint(1, 4), name, self.casual(self.text(T_PLAN_MOVE, place=changed)), "messages", "update",
+            step = 3 if self.hard else 2
+            changed = places[(index * step + 1) % len(places)]
+            moved_on = day + self.rng.randint(1, 4)
+            moved = self.add(moved_on, name, self.casual(self.text(T_PLAN_MOVE, place=changed)), "messages", "update",
                              "state", f"{name} dinner", replaces=current)
-            self.ask(f"Where is {self.owner}'s dinner with {name}?", changed, [moved], CATEGORY_FACT, "current", place)
+            stale = place
+            if self.again(0.5):
+                stale, changed = [place, changed], places[(index * step + 2) % len(places)]
+                moved = self.add(moved_on + self.rng.randint(1, 3), name, self.casual(self.text(T_PLAN_MOVE, place=changed)),
+                                 "messages", "update", "state", f"{name} dinner", replaces=moved)
+            if self.hard:
+                others = [p for p in places if p not in (place, changed) and p not in stale]
+                self.lookalike(name, T_OTHER_PLAN, place=self.rng.choice(others), when=self.when(when))
+            self.ask(f"Where is {self.owner}'s dinner with {name}?", changed, [moved], CATEGORY_FACT, "current", stale)
             self.ask(f"What date is {self.owner}'s dinner with {name}?", _day(when), [current], CATEGORY_DATE, "stable")
 
     def trips(self, count: int) -> None:
@@ -226,10 +313,17 @@ class _User:
             booked = self.add(day, calendar, self.text(T_TRIP, code=code, city=city, when=self.when(first), time=self.time(), seat=seat),
                               "calendar", "add", "state", f"{city} trip")
             moved_to = first + timedelta(days=self.rng.randint(1, 3))
-            moved = self.add(day + self.rng.randint(1, 8), calendar,
+            moved_on = day + self.rng.randint(1, 8)
+            moved = self.add(moved_on, calendar,
                              self.text(T_TRIP_MOVE, code=code, city=city, when=self.when(moved_to), time=self.time()),
                              "calendar", "update", "state", f"{city} trip", replaces=booked)
-            self.ask(f"What date is {self.owner}'s trip to {city}?", _day(moved_to), [moved], CATEGORY_DATE, "current", _day(first))
+            stale = _day(first)
+            if self.again(0.5):
+                stale, moved_to = [_day(first), _day(moved_to)], moved_to + timedelta(days=self.rng.randint(1, 3))
+                moved = self.add(moved_on + self.rng.randint(1, 4), calendar,
+                                 self.text(T_TRIP_MOVE, code=code, city=city, when=self.when(moved_to), time=self.time()),
+                                 "calendar", "update", "state", f"{city} trip", replaces=moved)
+            self.ask(f"What date is {self.owner}'s trip to {city}?", _day(moved_to), [moved], CATEGORY_DATE, "current", stale)
 
     def bills(self, count: int) -> None:
         orders = f"{self.owner}'s orders"
@@ -242,18 +336,36 @@ class _User:
         roles, employers = self.pool(ROLES), self.pool(EMPLOYERS)
         for index, name in enumerate(names):
             digits = f"0{self.rng.randint(1000, 9999)} {self.rng.randint(100000, 999999)}"
-            said = self.add(self.rng.randrange(self.days), name, self.casual(self.text(T_PHONE, phone=digits)), "messages", "add", "state", f"{name} phone")
-            self.ask(f"What is {name}'s phone number?", digits, [said], CATEGORY_FACT, "stable")
+            said_on = self.rng.randrange(self.days - 10 if self.hard else self.days)  # hard: room for a new number
+            said = self.add(said_on, name, self.casual(self.text(T_PHONE, phone=digits)), "messages", "add", "state", f"{name} phone")
+            if self.again(0.5):
+                old, digits = digits, f"0{self.rng.randint(1000, 9999)} {self.rng.randint(100000, 999999)}"
+                said = self.add(said_on + self.rng.randint(2, 10), name, self.casual(self.text(T_PHONE, phone=digits)), "messages",
+                                "update", "state", f"{name} phone", replaces=said)
+                self.ask(f"What is {name}'s phone number?", digits, [said], CATEGORY_FACT, "current", old)
+            else:
+                self.ask(f"What is {name}'s phone number?", digits, [said], CATEGORY_FACT, "stable")
             day = self.rng.randrange(self.days - 10)
-            employer = employers[index * 2 % len(employers)]
+            step = 3 if self.hard else 2
+            employer = employers[index * step % len(employers)]
             current = self.add(day, name, self.casual(self.text(T_JOB, role=roles[index % len(roles)], employer=employer)),
                                "messages", "add", "state", f"{name} job")
             stale = None
-            if index % 2 == 0:
-                stale, employer = employer, employers[(index * 2 + 1) % len(employers)]
-                current = self.add(day + self.rng.randint(3, 9), name,
+            if index % 2 == 0 or self.hard:
+                stale, employer = employer, employers[(index * step + 1) % len(employers)]
+                moved_on = day + self.rng.randint(3, 9)
+                current = self.add(moved_on, name,
                                    self.casual(self.text(T_JOB_NEXT, role=roles[(index + 1) % len(roles)], employer=employer)),
                                    "messages", "update", "state", f"{name} job", replaces=current)
+                if self.again(0.4):
+                    stale, employer = [stale, employer], employers[(index * step + 2) % len(employers)]
+                    current = self.add(moved_on + self.rng.randint(2, 8), name,
+                                       self.casual(self.text(T_JOB_NEXT, role=roles[(index + 2) % len(roles)], employer=employer)),
+                                       "messages", "update", "state", f"{name} job", replaces=current)
+            if self.hard:
+                taken = stale if isinstance(stale, list) else [stale]
+                self.lookalike(name, T_OTHER_JOB, role=self.rng.choice(roles),
+                               employer=self.rng.choice([e for e in employers if e != employer and e not in taken]))
             self.ask(f"Where does {name} work now?", employer, [current], CATEGORY_FACT, "current", stale)
 
     def errands(self, names: list[str]) -> None:
@@ -335,6 +447,24 @@ class _User:
         self.noise(names[:5], [store for _, store, _ in ITEMS[:6]])
         return self._assemble(sample_id)
 
+    def sample_hard(self, sample_id: str) -> dict:
+        """Eight weeks, facts that change more than once, and messages about other people that look like updates."""
+        names = self.pool(CONTACTS)
+        self.appointments(6)
+        self.orders(5)
+        self.subscriptions(3)
+        self.contacts(names[:4])
+        self.plans(names[4:7])
+        self.trips(3)
+        self.bills(3)
+        self.contact_details(names[:4])
+        self.errands(names[1:3])
+        self.near_misses(names[7:9])
+        self.preferences([self.owner, names[0], names[4]])
+        self.owner_preference()
+        self.noise(names[:9], [store for _, store, _ in self.pool(ITEMS)[:6]])
+        return self._assemble(sample_id)
+
     def _assemble(self, sample_id: str) -> dict:
         conversation: dict = {"speaker_a": self.owner, "speaker_b": "assistant"}
         labels, ids = {}, {}
@@ -369,6 +499,13 @@ def make_user(seed: int, split: str) -> dict:
 def make_long_users(count: int = 3, days: int = 112, noise_per_day: int = 4, seed: int = 0) -> list[dict]:
     """Validation users with four months of history, for testing memory under pressure."""
     return [_User(seed + 4000 + index, "val", days, noise_per_day).sample_long(f"val-long-{seed + 4000 + index}")
+            for index in range(count)]
+
+
+def make_hard_users(count: int = 10, days: int = 56, noise_per_day: int = 3, seed: int = 0) -> list[dict]:
+    """A second held-out test set, harder than test: see sample_hard. Made after the first test run, before any
+    system ran on it."""
+    return [_User(seed + 6000 + index, "test", days, noise_per_day, hard=True).sample_hard(f"test-hard-{seed + 6000 + index}")
             for index in range(count)]
 
 

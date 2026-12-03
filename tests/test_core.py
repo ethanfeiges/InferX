@@ -458,3 +458,29 @@ def test_full_context_keeps_the_most_recent_messages_that_fit():
         system.ingest(msg(i, f"note number {i} here"))
     answer = system.answer("which notes?")
     assert answer.sources == ["D1:3", "D1:4"]
+
+
+def test_out_of_date_with_two_old_values():
+    from inferx.assistant_score import out_of_date
+    qa = {"answer": "301 Weir Road", "stale_answer": ["230 Forge Street", "64 Mead Way"], "category": 4}
+    assert out_of_date(qa, "Malik lives at 64 Mead Way")
+    assert out_of_date(qa, "230 Forge Street")
+    assert not out_of_date(qa, "He moved from 64 Mead Way to 301 Weir Road")
+    assert not out_of_date({**qa, "stale_answer": None}, "64 Mead Way")
+
+
+def test_hard_set_keeps_old_data_and_uses_unseen_values():
+    import json
+    from pathlib import Path
+    from inferx.assistant_sim import HARD_OWNERS, HARD_VALUES, make_dataset, make_hard_users
+    root = Path(__file__).resolve().parent.parent / "data/assistant"
+    if not (root / "test.json").exists():
+        pytest.skip("data not generated")
+    # Adding the hard mode must not change the data the controller was trained and tested on.
+    assert make_dataset()["test"] == json.loads((root / "test.json").read_text(encoding="utf-8"))
+    seen = (root / "train.json").read_text(encoding="utf-8") + (root / "val.json").read_text(encoding="utf-8")
+    values = HARD_OWNERS + [v if isinstance(v, str) else v[0] for pool in HARD_VALUES.values() for v in pool]
+    assert not [v for v in values if v in seen]
+    users = make_hard_users(count=2)
+    twice = [q for u in users for q in u["qa"] if isinstance(q["stale_answer"], list)]
+    assert twice and all(q["answer"] not in q["stale_answer"] for q in twice)

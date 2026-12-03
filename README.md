@@ -59,6 +59,28 @@ is **out of date** if it gives the old value of something that changed and not t
 Differences between systems are per-user averages with 95% t intervals over the 10 users, because
 questions about the same user succeed or fail together.
 
+### A harder test set (not run yet)
+
+On the first test set every system gets 93-99% of the stable-fact questions right once Claude helps,
+and those are 170 of the 384 questions. That pushes every total toward 90% and hides the differences,
+which show up mainly on facts that changed. So there is a second held-out set,
+`data/assistant/test_hard.json`, made on 2 December 2026 after the first test run and before any system
+ran on it. Nothing will be tuned on it.
+
+It has 10 new users, each with about 280 messages over eight weeks and 557 questions in all:
+
+- 264 about something that changed, 101 of them changed twice (an address that moved, then moved again)
+- 33 about a current value that never changed
+- 43 about an earlier value
+- 127 about stable facts, down from 170
+- 90 with no answer, 40 of them about a contact who only mentioned someone else's address or allergy
+
+Contacts also send messages about other people that read like their own updates, such as "my sister
+just moved to 3 Willow Court" or "my brother got a job at Bluebell Nursery". These should not replace
+anything, and they are the kind of message trained wrongly acted on in the first test set. The names,
+places, prices and look-alike wording are new; none of them appear in the training or validation data.
+When a fact changed twice, a reply counts as out of date if it gives either old value.
+
 ## Results on the Galaxy S25
 
 | | Correct on device | Correct, final | Changed facts right, final (of 120) | Out of date, final | Questions sent to Claude | Cloud tokens |
@@ -235,6 +257,7 @@ The final test on the phone, with the Galaxy connected over USB and the cloud ke
 
 ```
 bash scripts/run_final_galaxy.sh
+DATA=data/assistant/test_hard.json bash scripts/run_final_galaxy.sh   # the harder set
 bash scripts/run_mem0_cloud_galaxy.sh [first user] [last user]
 .venv\Scripts\python scripts\compare_assistant_runs.py runs\<run> [runs\<run> ...]
 ```
@@ -246,7 +269,7 @@ The mem0 cloud script also needs `MEM0_API_KEY` and the `.venv-mem0` environment
 - Each run writes `runs/<timestamp>/` with its config, summary, every answer, the saved memory and a log.
 - `scripts/replay_cloud.py` repeats only the cloud calls of an earlier run with the raw-message
   context, without running phi again.
-- Data and training: `scripts/generate_assistant_data.py`, `scripts/train_memory_classifier.py`,
+- Data and training: `scripts/generate_assistant_data.py` (`--hard` for the harder test set), `scripts/train_memory_classifier.py`,
   `scripts/tune_memory_thresholds.py`.
 
 ## Method notes

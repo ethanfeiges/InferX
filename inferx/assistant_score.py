@@ -57,6 +57,7 @@ def correct(qa: dict, reply: str) -> bool:
 
 
 def out_of_date(qa: dict, reply: str) -> bool:
-    """The reply gives the old value and not the current one."""
-    stale = qa.get("stale_answer")
-    return bool(stale) and contains(reply, stale) and not contains(reply, str(qa["answer"]))
+    """The reply gives an old value and not the current one. A fact that changed twice has two old values."""
+    stale = qa.get("stale_answer") or []
+    olds = [stale] if isinstance(stale, str) else stale
+    return any(contains(reply, old) for old in olds) and not contains(reply, str(qa["answer"]))

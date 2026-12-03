@@ -188,3 +188,22 @@ T_ERRAND_OFF = [
     "never mind about {kid}, my sister will do it", "{kid} is getting the bus so you're off the hook", "cancel the {kid} pickup",
     "{kid} sorted, thanks anyway", "don't need you for {kid} now", "plans changed, {kid} is staying over",
 ]
+
+# The hard test set (make_hard_users) uses the lists below. They were written after training, so the controller
+# never saw them: third-party messages that look like a contact's own update, and new names and values.
+T_OTHER_ADDRESS = [
+    "my sister just moved to {street}", "my parents bought a place at {street}", "our old neighbour is at {street} now",
+    "my brother's new flat is {street}", "a friend of mine rents at {street}", "my cousin lives at {street} these days",
+]
+T_OTHER_ALLERGY = [
+    "my son is allergic to {thing}", "my flatmate can't have {thing}", "my mum is allergic to {thing}",
+    "my boss has a {thing} allergy", "my niece reacts to {thing}",
+]
+T_OTHER_JOB = [
+    "my partner just started at {employer}", "my brother got a job at {employer} as a {role}",
+    "my old roommate works at {employer}", "my dad is a {role} at {employer}", "my sister joined {employer}",
+]
+T_OTHER_PLAN = [
+    "went to {place} with my parents last night", "my cousin is having dinner at {place} {when}",
+    "work dinner at {place} next week, not with you though", "my sister loved {place}, we should try it sometime",
+]
