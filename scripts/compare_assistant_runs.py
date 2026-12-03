@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 from inferx.assistant_score import correct, out_of_date  # noqa: E402
 
-SYSTEMS = ["trained", "plain_retrieval", "decoupled", "full_context", "local_memory", "mem0_2025_local"]
+SYSTEMS = ["trained", "plain_retrieval", "decoupled", "full_context", "local_memory", "mem0_cloud", "mem0_2025_local"]
 # Two-sided 95% t quantiles by degrees of freedom.
 T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228,
        15: 2.131, 20: 2.086, 30: 2.042}
@@ -52,9 +52,9 @@ def interval(per_user: list[float]) -> str:
     return f"{100 * mean:+.1f} ({100 * (mean - half):+.1f} to {100 * (mean + half):+.1f})"
 
 
-def load(runs: list[Path]) -> dict:
-    """system -> user -> scored rows."""
-    found = defaultdict(dict)
+def load(runs: list[Path]) -> tuple[dict, dict]:
+    """system -> user -> scored rows, and system -> user -> memory work sent to a cloud service (mem0's)."""
+    found, memory = defaultdict(dict), defaultdict(dict)
     for run in runs:
         user = json.loads((run / "config.json").read_text())["conversation"]
         summary = json.loads((run / "summary.json").read_text())
@@ -63,11 +63,16 @@ def load(runs: list[Path]) -> dict:
             if system in summary and path.exists():
                 rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
                 found[system][user] = [{**row, **score(row)} for row in rows]
-    return found
+                idle = summary[system].get("idle", {})
+                memory[system][user] = (
+                    idle.get("requests", 0) + sum(row.get("memory_cloud_requests", 0) for row in rows),
+                    idle.get("bytes_sent", 0) + idle.get("bytes_received", 0)
+                    + sum(row.get("memory_cloud_bytes", 0) for row in rows))
+    return found, memory
 
 
 def main() -> None:
-    results = load([Path(arg) for arg in sys.argv[1:] if (Path(arg) / "summary.json").exists()])
+    results, memory = load([Path(arg) for arg in sys.argv[1:] if (Path(arg) / "summary.json").exists()])
     systems = [s for s in SYSTEMS if s in results]
 
     print(f"{'':16} {'':>16} | {'correct':^15} | {'changed facts right':^19} | {'out of date':^15} | {'cloud':^20}")
@@ -82,6 +87,15 @@ def main() -> None:
               f"{total('device'):9} {total('final'):9} | {total('device_stale'):7} {total('final_stale'):7} | "
               f"{statistics.mean(r['cloud'] for r in rows):6.0%} {sum(r['cloud_tokens'] for r in rows):13,}")
     print(f"(changed facts: {len(changed)} questions per system)")
+
+    print("\nwhat goes to the cloud")
+    print(f"{'':16} {'answer calls':>12} {'answer KB':>10} | {'memory requests':>15} {'memory KB':>10}")
+    for system in systems:
+        rows = [row for user in sorted(results[system]) for row in results[system][user]]
+        requests = sum(r for r, _ in memory[system].values())
+        size = sum(b for _, b in memory[system].values())
+        print(f"{system:16} {sum(r['cloud'] for r in rows):12} {sum(r.get('cloud_bytes') or 0 for r in rows) / 1024:10.0f} | "
+              f"{requests:15.0f} {size / 1024:10.0f}")
 
     print("\ntrained minus each system, in points (95% interval across users)")
     print(f"{'':16} {'on device':>24} {'final':>24} {'final, changed facts':>24}")

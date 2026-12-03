@@ -34,8 +34,10 @@ All systems use the same phi, answer prompt and cloud rule. Only the memory diff
   make the decisions. It almost never replaces anything.
 - **full_context** has no memory: phi gets the most recent ~3,000 tokens of messages.
 - **local_memory** is plain retrieval that sends every question to Claude.
-- **mem0** (laptop only) is mem0's published 2025 algorithm with phi making its memory decisions. It
-  needs a local model server, which the phone doesn't have.
+- **mem0 cloud** is mem0's hosted service, the cloud way of managing memory. Every message is sent to
+  mem0's servers, which decide what to remember, and phi answers from what mem0's search returns.
+- **mem0 on phi** (laptop only) is mem0's published 2025 algorithm run locally, with phi making its
+  memory decisions. It needs a local model server, which the phone doesn't have.
 
 ## The test
 
@@ -78,16 +80,59 @@ trained minus each system, in points, with 95% intervals over users:
 
 What this shows:
 
-- **With the cloud, trained gives the most correct answers of the systems that don't send everything
-  to Claude:** 91.4% against 86.7% for plain retrieval. Part of the gain comes from asking Claude
-  more often (56% of questions against 39%), because hidden facts make phi say its memories aren't
-  enough. Sending every question to Claude scores higher still (95.8%), at almost twice trained's
-  cloud tokens.
-- **Trained gives the fewest out-of-date answers** short of always asking Claude: 9 against 19 for
-  plain retrieval.
-- **On the phone alone, trained is not more accurate** than plain retrieval (−3.2, not significant).
-  Its wrong replacements, below, cost about as much as its correct ones gain.
+- With the cloud, trained gives the most correct answers of the systems that don't send every
+  question to Claude: 91.4% against 86.7% for plain retrieval. Part of the gain comes from asking
+  Claude more often (56% of questions against 39%), because hidden facts make phi say its memories
+  aren't enough. Sending every question to Claude scores higher still (95.8%), with almost twice
+  trained's cloud tokens.
+- Trained gives the fewest out-of-date answers short of always asking Claude: 9 against 19 for plain
+  retrieval.
+- On the phone alone, trained is not more accurate than plain retrieval (−3.2, not significant). Its
+  wrong replacements, described below, cost about as much as its correct ones gain.
 - Every system is far ahead of full_context: the last few days of messages aren't enough.
+
+## Cloud use
+
+A call is needed when phi's own answer was wrong. It fixed an answer if Claude got right what phi got
+wrong, and broke one if the reverse. A wrong answer is missed when phi didn't ask for help. The test
+data holds 92 secret messages, mostly one-time codes.
+
+| | Calls to Claude | Needed | Not needed | Fixed | Broke | Missed | Data sent to Claude | Secret messages sent |
+|---|---|---|---|---|---|---|---|---|
+| trained | 214 | 57 | 157 | 50 | 2 | 24 | 568 KB | 7 |
+| plain_retrieval | 149 | 30 | 119 | 24 | 6 | 39 | 402 KB | 39 |
+| decoupled | 237 | 50 | 187 | 42 | 7 | 29 | 638 KB | 98 |
+| full_context | 80 | 48 | 32 | 27 | 3 | 114 | 549 KB | 603 |
+| local_memory | 384 | 69 | 315 | 58 | 5 | 0 | 1,024 KB | 146 |
+
+- Trained's calls fixed 50 answers and broke 2. Plain retrieval's fixed 24 and broke 6.
+- Trained sent 7 secret messages in all, ones the controller didn't recognise. Asking Claude every time
+  sent 146. The controller drops secrets before they're stored, so they can't be retrieved and sent.
+- The weak point is phi's check of its own memories. Three in four of trained's calls were for
+  questions phi had already answered correctly, and 24 wrong answers were never sent. A small trained
+  gate, built like the controller, could cut calls without losing answers. It hasn't been tried.
+- Against asking Claude every time, trained uses 56% of the calls and 55% of the data, sends 7 secret
+  messages instead of 146, and answers 4.4 points fewer questions correctly.
+
+### Against cloud memory management
+
+mem0's cloud service has been run on 3 of the 10 test users so far. Its free plan allows 1,000
+searches a month, and that ran out partway through user 3. The other 7 users will be run after the
+limit resets on 9 December. Three users are too few for intervals, so these numbers only show the
+direction.
+
+| Users 0–2, 114 questions | Correct, final | Calls to Claude | Data sent to Claude | Memory requests to mem0 | Memory traffic, both ways |
+|---|---|---|---|---|---|
+| trained | 90.4% | 54 | 140 KB | 0 | 0 |
+| plain_retrieval | 87.7% | 44 | 118 KB | 0 | 0 |
+| local_memory | 94.7% | 114 | 301 KB | 0 | 0 |
+| mem0 cloud | 78.1% | 60 | 195 KB | 570 | 5,785 KB |
+
+All 307 messages from these users went to mem0's servers, including 30 secret messages. Its memory
+work took 570 requests and about 5.8 MB, against nothing for the systems that keep memory on the
+phone. It still answered fewer questions correctly than trained. On the 5 validation users the
+picture was the same: 73.9% for mem0 cloud against 84.3% for trained, and mem0 kept about 42 of 52
+one-time codes in its memory.
 
 ## Where trained goes wrong
 
@@ -116,13 +161,13 @@ shown: these runs sent Claude phi's filtered memories, before step 6 changed.
 | plain_retrieval | 75.5% | 74 | 29 |
 | decoupled | 75.0% | 72 | 28 |
 | full_context | 56.0% | 73 | 18 |
-| mem0 | 37.2% | 38 | 19 |
+| mem0 on phi | 37.2% | 38 | 19 |
 
 On the laptop trained beats plain retrieval on device by +3.6 points (+1.0 to +6.3). On the phone it
 doesn't. The controller made the same decisions on both machines (123 of 124 replacements match), so the
 difference is phi. The phone's build is better at picking the newer value by itself, which leaves less
-for the controller to fix. mem0 does badly because phi makes poor memory decisions and mem0 throws
-the raw messages away.
+for the controller to fix. mem0 on phi does badly because phi makes poor memory decisions and mem0
+throws the raw messages away.
 
 ## Other checks
 
@@ -144,11 +189,12 @@ phone. The test numbers are the ones to quote.
 ## Dropped
 
 - **LoCoMo**, a standard long-conversation benchmark. Its facts rarely change, so it can't test the
-  main claim, and each conversation took about 5 hours on the phone. It was stopped on 2026-12-02
-  after conversations 2 and 3. On conversation 2, trained scored F1 0.29 against 0.38 for plain
-  retrieval, from losing small details.
-- **trained_plus, the hybrid controller and mem0's cloud service** were tried on validation users and
-  left out of the final test.
+  main claim, and each conversation took about 5 hours on the phone. It was stopped on 2026-12-02,
+  after conversation 2 and most of 3 on the phone and partway through conversation 2 on the laptop.
+  On conversation 2, trained scored F1 0.29 against 0.38 for plain retrieval, from losing small
+  details.
+- **trained_plus and the hybrid controller** were tried on validation users and left out of the
+  final test.
 
 ## Limitations
 
@@ -156,6 +202,7 @@ phone. The test numbers are the ones to quote.
 - 10 test users give wide intervals.
 - The gain depends on the answering model, as the phone and laptop disagree.
 - Secrets in the simulator are only one-time codes.
+- mem0's cloud service has so far run on 3 of the 10 test users.
 - The "contains the answer" rule is lenient with long replies that mention several values.
 
 ## Setup (Windows ARM64)
@@ -188,8 +235,11 @@ The final test on the phone, with the Galaxy connected over USB and the cloud ke
 
 ```
 bash scripts/run_final_galaxy.sh
+bash scripts/run_mem0_cloud_galaxy.sh [first user] [last user]
 .venv\Scripts\python scripts\compare_assistant_runs.py runs\<run> [runs\<run> ...]
 ```
+
+The mem0 cloud script also needs `MEM0_API_KEY` and the `.venv-mem0` environment.
 
 - Nothing leaves the laptop without `--allow-remote`. Keys come from environment variables the user
   saves, never from this repository.
@@ -204,7 +254,9 @@ bash scripts/run_final_galaxy.sh
 - Phone runs: test users 0-9 in `runs/20261201-141139` to `20261201-214445`, with their cloud calls
   replayed with raw messages in `runs/20261202-091345` to `20261202-092045` (451 calls, 0 errors). Pass
   the replay folders after the originals to `compare_assistant_runs.py`.
-- Laptop runs: `runs/20261123-110010` to `20261202-063109` (main systems and mem0 for each user).
+- Laptop runs: `runs/20261123-110010` to `20261202-063109` (main systems and mem0 on phi for each user).
+- mem0 cloud, phone: users 0-2 in `runs/20261202-093531`, `095803` and `102232`.
+  `runs/20261202-104437` is user 3, stopped by mem0's search limit; it has no summary and is left out.
 - Scoring changes, both applied to every system: since 2026-12-02 a hyphen counts as a space
   ("gluten-free" matches "gluten free"), and a no-answer reply may say so in any common wording, not
   only "Not mentioned". Neither changes any validation result.

@@ -28,8 +28,6 @@ for user in $(seq 0 9); do
   run .venv/Scripts/python data/assistant/test.json "$user" "$SYSTEMS"
   run .venv-mem0/Scripts/python data/assistant/test.json "$user" mem0_2025_local
 done
-for conversation in $(seq 2 9); do
-  run .venv/Scripts/python data/locomo/locomo10.json "$conversation" "$SYSTEMS"
-  run .venv-mem0/Scripts/python data/locomo/locomo10.json "$conversation" mem0_2025_local
-done
+# LoCoMo was dropped on 2026-12-02, partway through conversation 2: its facts rarely change, so it can't
+# test the controller's main claim. See the README.
 echo FINAL_DONE
