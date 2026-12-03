@@ -229,12 +229,11 @@ phone. The test numbers are the ones to quote.
 
 ## Setup (Windows ARM64)
 
-Needs native ARM64 Python 3.12, the MSVC ARM64 build tools, the Windows SDK and Foundry Local.
+Needs native ARM64 Python 3.12 and Foundry Local.
 
 ```
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
-scripts\build_sqlite_vec.cmd
 .venv\Scripts\python -m pytest tests
 ```
 
@@ -246,8 +245,7 @@ python -m venv .venv-mem0
 .venv-mem0\Scripts\python -m pip install --no-deps mem0ai==2.2.1 qdrant-client==1.20.0
 ```
 
-Downloaded, not stored here: the sqlite-vec v0.1.9 and SQLite 3.49.1 amalgamations
-(`third_party/sqlite-vec`), all-MiniLM-L6-v2 (Apache 2.0) as `models/minilm/`, and Qualcomm's phi-3.5
+Downloaded, not stored here: all-MiniLM-L6-v2 (Apache 2.0) as `models/minilm/`, and Qualcomm's phi-3.5
 Genie bundle for the 8 Elite (`scripts/build_galaxy_models.py` sets up the phone).
 
 ## Run
@@ -288,4 +286,8 @@ The mem0 cloud script also needs `MEM0_API_KEY` and the `.venv-mem0` environment
 - On 2026-12-02 phi on the phone switched from Qualcomm's burst clocks with busy-waiting CPU cores to
   balanced clocks, after the phone sat at its critical skin temperature. Replies were unchanged; calls
   take about 30-45% longer.
+- On 2026-12-03 the memory store stopped using the sqlite-vec extension, after Windows Smart App
+  Control began blocking its unsigned DLL. Search is now exact cosine similarity in numpy. Rebuilt from
+  the saved stores, it returns the same ranked messages as every logged plain_retrieval answer (462 phone
+  and 384 laptop questions).
 - Foundry's `completion_tokens` over-reports, so `inferx/llm.py` counts output chunks itself.

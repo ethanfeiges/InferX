@@ -1,10 +1,15 @@
-"""On-device memory store: SQLite plus sqlite-vec, split into three tiers.
+"""On-device memory store in SQLite, split into three tiers.
 
 core:     short stable facts that are always placed in context
 recall:   every raw message
 archival: standalone facts written by the controller
 
 Replaced facts are marked as superseded, never erased.
+
+Each row keeps its embedding as a blob, and search compares the question against every row with numpy.
+A user has a few hundred messages, so this exact search is fast. It replaced the sqlite-vec extension
+on 3 December 2026, after Windows Smart App Control started blocking that unsigned DLL. sqlite-vec's
+search was exact too, so the same rows come back.
 """
 from __future__ import annotations
 
@@ -17,20 +22,16 @@ import numpy as np
 from .embed import DIM
 from .interface import Message
 
-VEC_EXTENSION = Path(__file__).resolve().parent.parent / "third_party" / "sqlite-vec" / "vec0.dll"
-
-SCHEMA = f"""
+SCHEMA = """
 create table core(key text primary key, value text not null, source text);
 create table recall(
   rowid integer primary key, id text unique, speaker text, text text, date text,
-  session integer, rendered text);
+  session integer, rendered text, e blob not null);
 create table archival(
   rowid integer primary key, text text not null, source text, date text,
-  superseded_by integer references archival(rowid));
+  superseded_by integer references archival(rowid), e blob not null);
 create table queue(rowid integer primary key, message_rowid integer not null);
 create table outdated(id text primary key, replaced_by text);
-create virtual table recall_vec using vec0(e float[{DIM}] distance_metric=cosine);
-create virtual table archival_vec using vec0(e float[{DIM}] distance_metric=cosine);
 """
 
 
@@ -46,21 +47,15 @@ class Hit:
 class MemoryStore:
     def __init__(self, path: str | Path = ":memory:"):
         self.db = sqlite3.connect(str(path))
-        self.db.enable_load_extension(True)
-        self.db.load_extension(str(VEC_EXTENSION))
-        self.db.enable_load_extension(False)
         self.db.executescript(SCHEMA)
 
     def add_message(self, message: Message, vector: np.ndarray) -> int:
         with self.db:
-            rowid = self.db.execute(
-                "insert into recall(id, speaker, text, date, session, rendered) values (?,?,?,?,?,?)",
-                (message.id, message.speaker, message.text, message.date, message.session, message.rendered),
+            return self.db.execute(
+                "insert into recall(id, speaker, text, date, session, rendered, e) values (?,?,?,?,?,?,?)",
+                (message.id, message.speaker, message.text, message.date, message.session, message.rendered,
+                 _blob(vector)),
             ).lastrowid
-            self.db.execute(
-                "insert into recall_vec(rowid, e) values (?, ?)", (rowid, vector.tobytes())
-            )
-        return rowid
 
     def enqueue(self, message_rowid: int) -> None:
         with self.db:
@@ -78,13 +73,9 @@ class MemoryStore:
 
     def add_fact(self, text: str, source: str, date: str, vector: np.ndarray) -> int:
         with self.db:
-            rowid = self.db.execute(
-                "insert into archival(text, source, date) values (?,?,?)", (text, source, date)
+            return self.db.execute(
+                "insert into archival(text, source, date, e) values (?,?,?,?)", (text, source, date, _blob(vector))
             ).lastrowid
-            self.db.execute(
-                "insert into archival_vec(rowid, e) values (?, ?)", (rowid, vector.tobytes())
-            )
-        return rowid
 
     def supersede(self, old_rowid: int, new_rowid: int) -> None:
         with self.db:
@@ -153,25 +144,41 @@ class MemoryStore:
         }
 
     def search_recall(self, vector: np.ndarray, k: int) -> list[Hit]:
-        rows = self.db.execute(
-            """select r.rowid, r.rendered, r.id, v.distance from
-               (select rowid, distance from recall_vec where e match ? and k = ?) v
-               join recall r on r.rowid = v.rowid order by v.distance""",
-            (vector.tobytes(), k),
-        ).fetchall()
-        return [Hit("recall", row[0], row[1], row[2], 1 - row[3]) for row in rows]
+        rows = self.db.execute("select rowid, rendered, id, e from recall").fetchall()
+        return [Hit("recall", row[0], row[1], row[2], similarity) for row, similarity in _nearest(rows, vector, k)]
 
     def search_facts(self, vector: np.ndarray, k: int) -> list[Hit]:
-        """Return active facts only. Over-fetches because vec0 can't filter on superseded."""
-        rows = self.db.execute(
-            """select a.rowid, a.text, a.source, a.date, a.superseded_by, v.distance from
-               (select rowid, distance from archival_vec where e match ? and k = ?) v
-               join archival a on a.rowid = v.rowid order by v.distance""",
-            (vector.tobytes(), k * 3),
-        ).fetchall()
+        """Return active facts only.
+
+        Like the sqlite-vec version, it takes the 3k nearest facts and then drops replaced ones, so it can
+        return fewer than k. Kept that way so results match the runs made with sqlite-vec.
+        """
+        rows = self.db.execute("select rowid, text, source, date, superseded_by, e from archival").fetchall()
         hits = []
-        for rowid, text, source, date, superseded_by, distance in rows:
+        for (rowid, text, source, date, superseded_by, _), similarity in _nearest(rows, vector, k * 3):
             if superseded_by is None:
                 rendered = f"[{date}] {text}" if date else text
-                hits.append(Hit("archival", rowid, rendered, source, 1 - distance))
+                hits.append(Hit("archival", rowid, rendered, source, similarity))
         return hits[:k]
+
+
+def _blob(vector: np.ndarray) -> bytes:
+    vector = np.asarray(vector, dtype=np.float32)
+    assert vector.shape == (DIM,), vector.shape
+    return vector.tobytes()
+
+
+def _nearest(rows: list[tuple], vector: np.ndarray, k: int) -> list[tuple[tuple, float]]:
+    """The k rows whose embedding (the last column) has the highest cosine similarity, best first.
+
+    Ties, which happen when the same text arrives twice, go to the newer row (the higher rowid in the first
+    column), as they did with sqlite-vec.
+    """
+    if not rows or k <= 0:
+        return []
+    matrix = np.frombuffer(b"".join(row[-1] for row in rows), dtype=np.float32).reshape(len(rows), DIM)
+    query = np.asarray(vector, dtype=np.float32)
+    similarity = matrix @ query / np.maximum(np.linalg.norm(matrix, axis=1) * np.linalg.norm(query), 1e-12)
+    rowids = np.array([row[0] for row in rows])
+    best = np.lexsort((-rowids, -similarity))[:k]
+    return [(rows[i], float(similarity[i])) for i in best]
